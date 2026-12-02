@@ -1,7 +1,7 @@
 name: magnifier_mvp
 description: 広告に邪魔されない高画質ルーペ＆手鏡アプリ
 publish_to: 'none'
-version: 1.0.0+10
+version: 1.0.1+13
 
 environment:
   sdk: '>=3.3.0 <4.0.0'

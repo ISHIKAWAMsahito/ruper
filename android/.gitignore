@@ -11,3 +11,6 @@ GeneratedPluginRegistrant.java
 *.jks
 *.keystore
 **/android/key.properties
+android/key.properties
+*.jks
+*.keystore

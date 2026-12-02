@@ -14,7 +14,7 @@ import '../widgets/ring_light_frame.dart';
 import '../widgets/visibility_filter_layer.dart';
 
 /// AdMob バナーのテスト用広告ユニットID（Android）。リリース前に本番IDへ差し替えてください。
-const String _kBannerAdUnitId = 'ca-app-pub-3940256099942544/6300978111';
+const String _kBannerAdUnitId = 'ca-app-pub-5267160093414926/6142496157';
 
 /// ライブ中にフィルターボタンを押したときの案内文。
 const String _kFilterFrozenOnlyMessage = 'フィルターは画面静止時のみ利用できます';
