@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_strings.dart';
+
 /// カメラプレビュー／フリーズ画面に適用する視認性向上フィルター。
 enum ViewFilter {
   none,
@@ -9,31 +11,37 @@ enum ViewFilter {
 }
 
 extension ViewFilterUi on ViewFilter {
-  String get label {
+  String labelOf(BuildContext? context) {
+    final s = AppStrings.of(context);
     switch (this) {
       case ViewFilter.none:
-        return '通常カラー';
+        return s.filterLabelNormal;
       case ViewFilter.highContrastBw:
-        return 'ハイコントラスト白黒';
+        return s.filterLabelHighContrastBw;
       case ViewFilter.inverted:
-        return 'ネガ反転';
+        return s.filterLabelInverted;
       case ViewFilter.edgeSharpen:
-        return '輪郭強調';
+        return s.filterLabelEdgeSharpen;
     }
   }
 
-  String get shortLabel {
+  String shortLabelOf(BuildContext? context) {
+    final s = AppStrings.of(context);
     switch (this) {
       case ViewFilter.none:
-        return '通常';
+        return s.filterShortLabelNormal;
       case ViewFilter.highContrastBw:
-        return '白黒';
+        return s.filterShortLabelHighContrastBw;
       case ViewFilter.inverted:
-        return 'ネガ';
+        return s.filterShortLabelInverted;
       case ViewFilter.edgeSharpen:
-        return '輪郭';
+        return s.filterShortLabelEdgeSharpen;
     }
   }
+
+  String get label => labelOf(null);
+
+  String get shortLabel => shortLabelOf(null);
 
   IconData get icon {
     switch (this) {

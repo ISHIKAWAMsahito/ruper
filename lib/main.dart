@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/magnifier_screen.dart';
 import 'services/camera_service.dart';
 import 'services/iap_service.dart';
+import 'utils/app_strings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,7 +38,11 @@ class MagnifierApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'ルーペ＆手鏡',
+      onGenerateTitle: (context) => AppStrings.of(context).appTitle,
+      supportedLocales: AppStrings.supportedLocales,
+      localizationsDelegates: AppStrings.localizationsDelegates,
+      localeListResolutionCallback: (locales, supportedLocales) =>
+          AppStrings.resolveSupportedLocale(locales),
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: Colors.black,

@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/app_strings.dart';
 import '../utils/color_filters.dart';
 
 /// カメラ制御、ズーム、LED、手鏡反転、フリーズキャプチャを担当する。
@@ -17,12 +18,23 @@ class CameraService extends ChangeNotifier {
   static const bool mirrorFrontPreview = true;
 
   static const _kFront = 'cam_is_front';
+  static const _kBackIndex = 'cam_back_index';
   static const _kZoom = 'cam_zoom';
   static const _kTorch = 'cam_torch';
   static const _kFilter = 'cam_filter';
 
+  /// カメラ初期化時に試す解像度プリセット（高画質優先で自動フォールバック）。
+  static const List<ResolutionPreset> _resolutionFallbacks = [
+    ResolutionPreset.max,
+    ResolutionPreset.veryHigh,
+    ResolutionPreset.high,
+  ];
+
   List<CameraDescription> _cameras = [];
+  List<CameraDescription> _backCameras = [];
+  int _backCameraIndex = 0;
   CameraController? _controller;
+  ResolutionPreset? _activeResolutionPreset;
   bool _zoomBusy = false;
   double _pendingZoom = 1.0;
 
@@ -51,10 +63,16 @@ class CameraService extends ChangeNotifier {
   String? error;
 
   CameraController? get controller => _controller;
+  ResolutionPreset? get activeResolutionPreset => _activeResolutionPreset;
   bool get isFrozen => frozenImage != null;
+  bool get hasMultipleBackCameras => _backCameras.length >= 2;
+  int get backCameraCount => _backCameras.length;
+  int get currentBackCameraIndex => _backCameraIndex;
+  int get currentBackCameraNumber =>
+      _backCameras.isEmpty ? 0 : _backCameraIndex + 1;
   bool get canSwitch =>
       _cameras.any((c) => c.lensDirection == CameraLensDirection.front) &&
-      _cameras.any((c) => c.lensDirection == CameraLensDirection.back);
+      _backCameras.isNotEmpty;
 
   /// dispose 後に notifyListeners して例外にならないようにする。
   void _notify() {
@@ -66,6 +84,7 @@ class CameraService extends ChangeNotifier {
   Future<void> initialize() async {
     if (_disposed) return;
     isFront = _prefs.getBool(_kFront) ?? false;
+    _backCameraIndex = _prefs.getInt(_kBackIndex) ?? 0;
     zoom = _prefs.getDouble(_kZoom) ?? 1.0;
     torchOn = _prefs.getBool(_kTorch) ?? false;
     final fi = _prefs.getInt(_kFilter) ?? 0;
@@ -75,7 +94,7 @@ class CameraService extends ChangeNotifier {
     try {
       _cameras = await availableCameras().timeout(_initTimeout);
     } on TimeoutException {
-      error = 'カメラ一覧の取得がタイムアウトしました。再試行してください。';
+      error = AppStrings.cameraListTimeout;
       _notify();
       return;
     } on CameraException catch (e) {
@@ -89,9 +108,22 @@ class CameraService extends ChangeNotifier {
     }
     if (_disposed) return;
     if (_cameras.isEmpty) {
-      error = 'カメラが見つかりません';
+      error = AppStrings.cameraNotFound;
       _notify();
       return;
+    }
+    final seenBackNames = <String>{};
+    _backCameras = _cameras
+        .where(
+          (c) =>
+              c.lensDirection == CameraLensDirection.back &&
+              seenBackNames.add(c.name),
+        )
+        .toList(growable: false);
+    if (_backCameras.isEmpty) {
+      _backCameraIndex = 0;
+    } else {
+      _backCameraIndex = _backCameraIndex.clamp(0, _backCameras.length - 1);
     }
     if (_paused) return; // 取得中にバックグラウンドへ移行した。resume() が起動する。
     await _start();
@@ -110,14 +142,26 @@ class CameraService extends ChangeNotifier {
   }
 
   CameraDescription _pick() {
-    final dir = isFront ? CameraLensDirection.front : CameraLensDirection.back;
-    return _cameras.firstWhere(
-      (c) => c.lensDirection == dir,
-      orElse: () {
-        isFront = _cameras.first.lensDirection == CameraLensDirection.front;
-        return _cameras.first;
-      },
-    );
+    if (isFront) {
+      return _cameras.firstWhere(
+        (c) => c.lensDirection == CameraLensDirection.front,
+        orElse: () {
+          isFront = false;
+          if (_backCameras.isNotEmpty) {
+            _backCameraIndex =
+                _backCameraIndex.clamp(0, _backCameras.length - 1);
+            return _backCameras[_backCameraIndex];
+          }
+          return _cameras.first;
+        },
+      );
+    }
+    if (_backCameras.isNotEmpty) {
+      _backCameraIndex = _backCameraIndex.clamp(0, _backCameras.length - 1);
+      return _backCameras[_backCameraIndex];
+    }
+    isFront = _cameras.first.lensDirection == CameraLensDirection.front;
+    return _cameras.first;
   }
 
   /// コントローラを安全に破棄する（ネイティブがハングしても待ち続けない・例外を握りつぶす）。
@@ -143,50 +187,72 @@ class CameraService extends ChangeNotifier {
     final gen = ++_startGen;
     final old = _controller;
     _controller = null;
+    _activeResolutionPreset = null;
     initialized = false;
     _notify();
     await _safeDispose(old);
     if (gen != _startGen || _disposed) return;
 
-    final c = CameraController(
-      _pick(),
-      ResolutionPreset.veryHigh,
-      enableAudio: false,
-    );
+    final targetCamera = _pick();
+    CameraController? readyController;
+    ResolutionPreset? readyPreset;
+    String? lastFailure;
 
-    // --- 1. カメラ本体の初期化（ここだけは失敗したらエラー扱い） ---
-    String? failure;
-    try {
-      await c.initialize().timeout(_initTimeout);
-    } on TimeoutException {
-      failure = 'カメラの初期化がタイムアウトしました。再起動をお試しください。';
-    } on CameraException catch (e) {
-      failure = e.description ?? e.code;
-    } catch (e) {
-      failure = '$e';
+    // --- 1. カメラ本体の初期化（max -> veryHigh -> high の順でフォールバック） ---
+    for (final preset in _resolutionFallbacks) {
+      if (gen != _startGen || _disposed) return;
+
+      final candidate = CameraController(
+        targetCamera,
+        preset,
+        enableAudio: false,
+      );
+      String? failure;
+      try {
+        await candidate.initialize().timeout(_initTimeout);
+      } on TimeoutException {
+        failure = AppStrings.cameraInitTimeout;
+      } on CameraException catch (e) {
+        failure = e.description ?? e.code;
+      } catch (e) {
+        failure = '$e';
+      }
+
+      if (failure == null) {
+        if (gen != _startGen || _disposed) {
+          await _safeDispose(candidate);
+          return;
+        }
+        readyController = candidate;
+        readyPreset = preset;
+        break;
+      }
+
+      lastFailure = failure;
+      debugPrint(
+        'CameraService: init failed with $preset ($failure), trying fallback...',
+      );
+      await _safeDispose(candidate);
     }
-    if (failure != null) {
-      await _safeDispose(c);
+
+    if (readyController == null) {
       if (gen == _startGen && !_disposed) {
-        error = failure;
+        error = lastFailure ?? AppStrings.cameraInitFailed;
         _notify();
       }
-      return;
-    }
-    if (gen != _startGen || _disposed) {
-      await _safeDispose(c);
       return;
     }
 
     // --- 2. 初期化できたら直ちにUIへ通知（最優先） ---
     // ズーム・フラッシュの設定結果を待たずにプレビューとUIを描画させる。
-    _controller = c;
+    _controller = readyController;
+    _activeResolutionPreset = readyPreset;
     initialized = true;
     error = null;
     _notify();
 
     // --- 3. 付加機能の設定は通知後に非同期で適用（失敗してもプレビューは継続） ---
-    unawaited(_applyCameraSettingsAfterInit(c, gen));
+    unawaited(_applyCameraSettingsAfterInit(readyController, gen));
   }
 
   /// ズーム範囲の取得・ズーム設定・フォーカス・トーチ設定を個別に保護して適用する。
@@ -281,12 +347,33 @@ class CameraService extends ChangeNotifier {
   Future<void> switchCamera() async {
     if (switching || !canSwitch) return;
     switching = true;
+    _notify();
     try {
       frozenImage = null;
       isFront = !isFront;
       torchOn = false;
       await _prefs.setBool(_kFront, isFront);
       await _start();
+    } finally {
+      switching = false;
+      _notify();
+    }
+  }
+
+  /// 複数の背面カメラ（広角・望遠など）を順番に切り替える。
+  Future<void> switchBackCamera() async {
+    if (switching || !hasMultipleBackCameras || isFront) return;
+    switching = true;
+    _notify();
+    try {
+      frozenImage = null;
+      _backCameraIndex = (_backCameraIndex + 1) % _backCameras.length;
+      zoom = 1.0;
+      await _start();
+      if (_controller != null && !_disposed) {
+        await _prefs.setInt(_kBackIndex, _backCameraIndex);
+        await _prefs.setDouble(_kZoom, zoom);
+      }
     } finally {
       switching = false;
       _notify();

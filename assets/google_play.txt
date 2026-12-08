@@ -1,0 +1,22 @@
+Language: English (United States) - en-US
+
+App name:
+Magnifier - Zoom & Mirror
+
+Short description:
+Clear magnifier & pocket mirror with zoom, freeze frame, light & contrast.
+
+Full description:
+Magnifier - Zoom & Mirror is a practical utility app that uses your smartphone camera to clearly enlarge and inspect small text or nearby objects.
+
+Use it as a reading loupe for newspapers, magazines, medicine labels, and manuals, or switch to the front camera to use it as a handy pocket mirror for quick grooming checks.
+
+[Key Features]
+• Smooth, stepless zoom adjustment
+• Freeze frame (screen pause) to prevent hand shake
+• Built-in flashlight to brighten dark areas
+• High-contrast black-and-white inversion filter for crisp text readability
+• Front-camera switch for pocket mirror mode
+
+[Ad-Free Option]
+Remove the top banner ad completely for a cleaner experience with a one-time in-app purchase.

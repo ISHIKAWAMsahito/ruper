@@ -9,15 +9,13 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../services/camera_service.dart';
 import '../services/iap_service.dart';
+import '../utils/app_strings.dart';
 import '../utils/color_filters.dart';
 import '../widgets/ring_light_frame.dart';
 import '../widgets/visibility_filter_layer.dart';
 
 /// AdMob バナーのテスト用広告ユニットID（Android）。リリース前に本番IDへ差し替えてください。
 const String _kBannerAdUnitId = 'ca-app-pub-5267160093414926/6142496157';
-
-/// ライブ中にフィルターボタンを押したときの案内文。
-const String _kFilterFrozenOnlyMessage = 'フィルターは画面静止時のみ利用できます';
 
 class MagnifierScreen extends StatefulWidget {
   const MagnifierScreen({super.key, required this.camera, required this.iap});
@@ -93,7 +91,18 @@ class _MagnifierScreenState extends State<MagnifierScreen>
   }
 
   @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // バックグラウンド中に Play ストアでプロモコード引き換え等が行われた場合に備えて同期する。
+      unawaited(iap.syncPurchases());
+    }
     if (_permission != null && !_permission!.isGranted) {
       // 設定アプリで許可された場合に備えて、復帰時に権限を再確認する。
       if (state == AppLifecycleState.resumed) _recheckPermission();
@@ -150,6 +159,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
     return ListenableBuilder(
       listenable: cam,
       builder: (context, _) {
+        final s = AppStrings.of(context);
         final c = cam.controller;
         if (cam.error != null && c == null) {
           return Center(
@@ -162,7 +172,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
                       size: 56, color: Colors.white54),
                   const SizedBox(height: 16),
                   Text(
-                    'カメラを起動できません\n${cam.error}',
+                    s.cameraStartFailed('${cam.error}'),
                     textAlign: TextAlign.center,
                     style:
                         const TextStyle(color: Colors.white70, fontSize: 16),
@@ -171,7 +181,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
                   FilledButton.icon(
                     onPressed: cam.retry,
                     icon: const Icon(Icons.refresh),
-                    label: const Text('再試行'),
+                    label: Text(s.retry),
                   ),
                 ],
               ),
@@ -265,42 +275,66 @@ class _MagnifierScreenState extends State<MagnifierScreen>
 
   // ---------------- 上部バー ----------------
   Widget _buildTopBar() {
+    final s = AppStrings.of(context);
     return SafeArea(
       child: Align(
         alignment: Alignment.topCenter,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _RoundButton(
-                icon: cam.torchOn ? Icons.flashlight_on : Icons.flashlight_off,
-                active: cam.torchOn,
-                enabled: !cam.isFront && !cam.isFrozen,
-                tooltip: 'ライト',
-                onPressed: cam.toggleTorch,
+              Row(
+                children: [
+                  _RoundButton(
+                    icon:
+                        cam.torchOn ? Icons.flashlight_on : Icons.flashlight_off,
+                    active: cam.torchOn,
+                    enabled: !cam.isFront && !cam.isFrozen,
+                    tooltip: s.tooltipFlashlight,
+                    onPressed: cam.toggleTorch,
+                  ),
+                  const Spacer(),
+                  _ZoomBadge(zoom: _totalZoom),
+                  if (cam.isFrozen && cam.filter != ViewFilter.none) ...[
+                    const SizedBox(width: 8),
+                    _FilterBadge(filter: cam.filter),
+                  ],
+                  const Spacer(),
+                  ListenableBuilder(
+                    listenable: iap,
+                    builder: (context, _) => iap.adsRemoved
+                        ? const SizedBox(width: 48)
+                        : _RoundButton(
+                            icon: Icons.block,
+                            tooltip: AppStrings.of(context).tooltipRemoveAds,
+                            onPressed: _showRemoveAdsDialog,
+                          ),
+                  ),
+                ],
               ),
-              const Spacer(),
-              _ZoomBadge(zoom: _totalZoom),
-              if (cam.isFrozen && cam.filter != ViewFilter.none) ...[
-                const SizedBox(width: 8),
-                _FilterBadge(filter: cam.filter),
+              if (cam.hasMultipleBackCameras && !cam.isFront) ...[
+                const SizedBox(height: 8),
+                _BackLensSwitchButton(
+                  currentNumber: cam.currentBackCameraNumber,
+                  totalCount: cam.backCameraCount,
+                  enabled: !cam.isFrozen && !cam.switching && cam.initialized,
+                  onPressed: _switchBackCamera,
+                ),
               ],
-              const Spacer(),
-              ListenableBuilder(
-                listenable: iap,
-                builder: (_, __) => iap.adsRemoved
-                    ? const SizedBox(width: 48)
-                    : _RoundButton(
-                        icon: Icons.block,
-                        tooltip: '広告を非表示',
-                        onPressed: _showRemoveAdsDialog,
-                      ),
-              ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  void _switchBackCamera() {
+    if (_digital != 1.0) {
+      setState(() => _digital = 1.0);
+    }
+    cam.switchBackCamera();
   }
 
   // ---------------- ズーム共通処理 ----------------
@@ -382,6 +416,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
     return SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final s = AppStrings.of(context);
           final sliderLength = (constraints.maxHeight - _kZoomBarReserve)
               .clamp(120.0, 240.0)
               .toDouble();
@@ -404,7 +439,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
                         color: Colors.white,
                         disabledColor: Colors.white24,
                         iconSize: 24,
-                        tooltip: '拡大',
+                        tooltip: s.tooltipZoomIn,
                         onPressed:
                             canZoomIn ? () => _stepZoom(_kZoomStep) : null,
                       ),
@@ -430,7 +465,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
                         color: Colors.white,
                         disabledColor: Colors.white24,
                         iconSize: 24,
-                        tooltip: '縮小',
+                        tooltip: s.tooltipZoomOut,
                         onPressed:
                             canZoomOut ? () => _stepZoom(-_kZoomStep) : null,
                       ),
@@ -447,6 +482,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
 
   // ---------------- 下部バー ----------------
   Widget _buildBottomBar() {
+    final s = AppStrings.of(context);
     return SafeArea(
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -467,7 +503,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
                 icon: Icons.cameraswitch,
                 size: 56,
                 enabled: cam.canSwitch && !cam.switching,
-                tooltip: 'インカメラ/アウトカメラ',
+                tooltip: s.tooltipSwitchCamera,
                 onPressed: cam.switchCamera,
               ),
               _ShutterButton(
@@ -483,8 +519,8 @@ class _MagnifierScreenState extends State<MagnifierScreen>
                 active: cam.isFrozen && cam.filter != ViewFilter.none,
                 enabled: cam.isFrozen,
                 tooltip: cam.isFrozen
-                    ? '視認性フィルター（${cam.filter.label}）'
-                    : _kFilterFrozenOnlyMessage,
+                    ? s.tooltipFilterActive(cam.filter.labelOf(context))
+                    : s.filterFrozenOnlyMessage,
                 onPressed: _cycleFilter,
                 onDisabledTap: _showFilterFrozenOnlyHint,
               ),
@@ -501,9 +537,9 @@ class _MagnifierScreenState extends State<MagnifierScreen>
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
       ..showSnackBar(
-        const SnackBar(
-          content: Text(_kFilterFrozenOnlyMessage),
-          duration: Duration(milliseconds: 1800),
+        SnackBar(
+          content: Text(AppStrings.of(context).filterFrozenOnlyMessage),
+          duration: const Duration(milliseconds: 1800),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -519,7 +555,7 @@ class _MagnifierScreenState extends State<MagnifierScreen>
       ..clearSnackBars()
       ..showSnackBar(
         SnackBar(
-          content: Text(cam.filter.label),
+          content: Text(cam.filter.labelOf(context)),
           duration: const Duration(milliseconds: 900),
           behavior: SnackBarBehavior.floating,
         ),
@@ -528,67 +564,81 @@ class _MagnifierScreenState extends State<MagnifierScreen>
 
   // ---------------- 広告非表示ダイアログ ----------------
   void _showRemoveAdsDialog() {
+    var closed = false;
+    BuildContext? dialogContext;
     void closeIfRemoved() {
-      if (iap.adsRemoved && mounted && Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
-      }
+      if (closed || !iap.adsRemoved) return;
+      final ctx = dialogContext;
+      if (ctx == null || !ctx.mounted) return;
+      closed = true;
+      Navigator.of(ctx).pop();
     }
 
     iap.message = null;
     iap.addListener(closeIfRemoved);
     showDialog<void>(
       context: context,
-      builder: (ctx) => ListenableBuilder(
-        listenable: iap,
-        builder: (_, __) {
-          final price = iap.product?.price;
-          final String body;
-          if (iap.adsRemoved) {
-            body = '広告は非表示になっています。';
-          } else if (iap.storeAvailable && iap.product != null) {
-            body = '買い切り $price で、画面上部のバナー広告がすべて非表示になります。';
-          } else {
-            body = '現在ストアに接続できません。時間をおいてお試しください。';
-          }
-          final msg = iap.message;
-          return AlertDialog(
-            title: const Text('広告を非表示にする'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(body),
-                if (msg != null && !iap.adsRemoved) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    msg,
-                    style: const TextStyle(color: Colors.amber, fontSize: 13),
-                  ),
+      builder: (ctx) {
+        dialogContext = ctx;
+        return ListenableBuilder(
+          listenable: iap,
+          builder: (dialogCtx, _) {
+            final s = AppStrings.of(dialogCtx);
+            final price = iap.product?.price;
+            final String body;
+            if (iap.adsRemoved) {
+              body = s.removeAdsAlreadyRemoved;
+            } else if (iap.storeAvailable && price != null) {
+              body = s.removeAdsPurchaseDescription(price);
+            } else {
+              body = s.removeAdsStoreUnavailable;
+            }
+            final msg = iap.message;
+            return AlertDialog(
+              title: Text(s.removeAdsDialogTitle),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(body),
+                  if (msg != null && !iap.adsRemoved) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      msg,
+                      style: const TextStyle(color: Colors.amber, fontSize: 13),
+                    ),
+                  ],
                 ],
-              ],
-            ),
-            actions: [
-              if (!iap.adsRemoved)
-                TextButton(
-                  onPressed: iap.purchasing ? null : iap.restore,
-                  child: const Text('購入を復元'),
-                ),
-              if (!iap.adsRemoved)
-                FilledButton(
-                  onPressed: iap.product != null && !iap.purchasing
-                      ? iap.buy
-                      : null,
-                  child: Text(iap.purchasing ? '処理中…' : '購入する'),
-                ),
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('閉じる'),
               ),
-            ],
-          );
-        },
-      ),
-    ).whenComplete(() => iap.removeListener(closeIfRemoved));
+              actions: [
+                if (!iap.adsRemoved)
+                  TextButton(
+                    onPressed: iap.purchasing ? null : iap.restore,
+                    child: Text(s.restorePurchase),
+                  ),
+                if (!iap.adsRemoved)
+                  FilledButton(
+                    onPressed: iap.product != null && !iap.purchasing
+                        ? iap.buy
+                        : null,
+                    child: Text(
+                      iap.purchasing ? s.processing : s.purchase,
+                    ),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text(s.close),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      closed = true;
+      dialogContext = null;
+      iap.removeListener(closeIfRemoved);
+    });
   }
 }
 
@@ -805,6 +855,73 @@ class _RoundButton extends StatelessWidget {
   }
 }
 
+/// 複数背面カメラ（広角・望遠など）搭載端末向けの控えめなレンズ切替ボタン。
+class _BackLensSwitchButton extends StatelessWidget {
+  const _BackLensSwitchButton({
+    required this.currentNumber,
+    required this.totalCount,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final int currentNumber;
+  final int totalCount;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
+    final label = s.lensLabel(currentNumber, totalCount);
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.35,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: s.switchBackLensSemantics(currentNumber, totalCount),
+        child: Tooltip(
+          message: s.switchBackLensTooltip(currentNumber, totalCount),
+          child: Material(
+            color: Colors.black54,
+            shape: const StadiumBorder(
+              side: BorderSide(color: Colors.white24, width: 1),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: enabled ? onPressed : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.photo_camera_back,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// ズームプリセット（1x/2x/4x）用の小さなピルボタン。
 class _ZoomPresetButton extends StatelessWidget {
   const _ZoomPresetButton({
@@ -822,7 +939,7 @@ class _ZoomPresetButton extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: 'ズーム $label',
+      label: AppStrings.of(context).zoomPresetSemantics(label),
       child: Material(
         color: selected ? Colors.amber : Colors.black54,
         shape: StadiumBorder(
@@ -918,10 +1035,11 @@ class _ShutterButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return Opacity(
       opacity: enabled ? 1.0 : 0.4,
       child: Tooltip(
-        message: frozen ? '静止を解除' : '画面を静止',
+        message: frozen ? s.tooltipUnfreezeScreen : s.tooltipFreezeScreen,
         child: GestureDetector(
         onTap: enabled ? onPressed : null,
         child: Container(
@@ -971,7 +1089,7 @@ class _FilterBadge extends StatelessWidget {
           Icon(filter.icon, size: 16, color: Colors.black),
           const SizedBox(width: 4),
           Text(
-            filter.shortLabel,
+            filter.shortLabelOf(context),
             style: const TextStyle(
               color: Colors.black,
               fontSize: 13,
@@ -1020,6 +1138,7 @@ class _PermissionDenied extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppStrings.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -1028,21 +1147,23 @@ class _PermissionDenied extends StatelessWidget {
           children: [
             const Icon(Icons.no_photography, size: 64, color: Colors.white54),
             const SizedBox(height: 16),
-            const Text(
-              'ルーペとして使うには\nカメラの許可が必要です',
+            Text(
+              s.cameraPermissionTitle,
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white, fontSize: 18),
+              style: const TextStyle(color: Colors.white, fontSize: 18),
             ),
             const SizedBox(height: 8),
-            const Text(
-              '映像は端末内だけで処理され、外部に送信されません。',
+            Text(
+              s.cameraPermissionPrivacyNote,
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white60, fontSize: 13),
+              style: const TextStyle(color: Colors.white60, fontSize: 13),
             ),
             const SizedBox(height: 24),
             FilledButton(
               onPressed: permanentlyDenied ? openAppSettings : onRetry,
-              child: Text(permanentlyDenied ? '設定を開く' : '許可する'),
+              child: Text(
+                permanentlyDenied ? s.openSettings : s.allowPermission,
+              ),
             ),
           ],
         ),
